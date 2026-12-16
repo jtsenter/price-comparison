@@ -576,7 +576,14 @@
      in sessionStorage sent with each beacon. */
   var TRACKER = 'https://a2o-links.pages.dev';
   (function beacon() {
-    if (location.hostname !== 'jtsenter.github.io') return;   // local previews and tests never count
+    // Never count the owner: browsers with a GitHub token (editor mode), or any device opened once
+    // with #dont-count-me (for a phone without a token). Not a secret - it can only hide a visitor.
+    var dontCount = false;
+    try {
+      if (location.hash === '#dont-count-me') { localStorage.setItem('pw_dont_count', '1'); history.replaceState(null, '', location.pathname + location.search); }
+      dontCount = localStorage.getItem('pw_dont_count') === '1';
+    } catch (e) {}
+    if (location.hostname !== 'jtsenter.github.io' || !viewer || dontCount) return;   // local previews and tests never count
     var sid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now();
     var started = Date.now(), last = started, lastSend = 0, visibleMs = 0, clicks = 0, keys = 0, scrolls = 0, moves = 0;
     function tick() { var now = Date.now(); if (document.visibilityState === 'visible') visibleMs += Math.min(now - last, 16000); last = now; }
