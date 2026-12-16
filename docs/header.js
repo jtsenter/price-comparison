@@ -563,4 +563,135 @@
        appears immediately instead. */
     window.pwCheckScrapeStrip = checkStrip;
   }
+  /* ── Visits (16 Dec 2026) ─────────────────────────────────────────────────
+     Every page load reports ONE visit to the a2o-links tracker (the same
+     Cloudflare tracker the demo sites use): time actually visible, click /
+     scroll counts, browser string and country - never IPs, field values or
+     pointer positions. Browsers marked as the owner's ("Don't count my
+     visits" on the sales dashboard) are ignored by the tracker, and ONLY those
+     browsers get an answer from /my-visits, so the Visits menu item appears
+     on the owner's own browser and nowhere else - no key sits in this public
+     page. ponytail: one page load = one visit (no visitor id), so someone who
+     opens Home then Hot Deals counts twice; the upgrade path is a per-tab id
+     in sessionStorage sent with each beacon. */
+  var TRACKER = 'https://a2o-links.pages.dev';
+  (function beacon() {
+    if (location.hostname !== 'jtsenter.github.io') return;   // local previews and tests never count
+    var sid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now();
+    var started = Date.now(), last = started, lastSend = 0, visibleMs = 0, clicks = 0, keys = 0, scrolls = 0, moves = 0;
+    function tick() { var now = Date.now(); if (document.visibilityState === 'visible') visibleMs += Math.min(now - last, 16000); last = now; }
+    function send() {
+      tick(); lastSend = Date.now();
+      var body = JSON.stringify({ site: 'pricewatch', sid: sid, path: location.pathname, behaviour: { version: 1,
+        elapsedMs: Date.now() - started, visibleMs: visibleMs, clicks: clicks, keys: keys, scrolls: scrolls, moves: moves,
+        webdriver: !!navigator.webdriver, visibility: document.visibilityState } });
+      try { if (!(navigator.sendBeacon && navigator.sendBeacon(TRACKER + '/p', body))) fetch(TRACKER + '/p', { method: 'POST', body: body, mode: 'no-cors', keepalive: true }).catch(function () {}); } catch (e) {}
+    }
+    [['pointerdown', function () { clicks++; }], ['keydown', function () { keys++; }], ['scroll', function () { scrolls++; }], ['pointermove', function () { moves++; }]]
+      .forEach(function (p) { addEventListener(p[0], function (e) { if (!e.isTrusted) return; p[1](); if (!lastSend || Date.now() - lastSend > 2000) send(); }, { passive: true }); });
+    addEventListener('pagehide', send);
+    addEventListener('visibilitychange', function () { tick(); send(); });
+    // Reading without touching anything still counts: a quiet tab reports every 15 s while visible.
+    setInterval(function () { tick(); if (document.visibilityState === 'visible') send(); }, 15000);
+  })();
+
+  (function visits() {
+    var dd = document.getElementById('optionsDropdown'), gear = document.getElementById('optionsBtn');
+    if (!dd || !gear || !window.fetch) return;
+    var SEEN = 'pw_visits_seen_v1', list = [];
+    function seen() { try { return +localStorage.getItem(SEEN) || 0; } catch (e) { return 0; } }
+    function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+    function info(v) { try { return JSON.parse(v.behaviour) || {}; } catch (e) { return {}; } }
+    function device(ua) { return /iPad|Tablet/i.test(ua) ? 'Tablet' : /Mobi|Android|iPhone/i.test(ua) ? 'Mobile' : 'Laptop / desktop'; }
+    function browser(ua) {
+      var b = /Edg\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung' : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Other';
+      var o = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : '';
+      return b + (o ? ' on ' + o : '');
+    }
+    var regions = null; try { regions = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) {}
+    function country(c) { if (!c) return 'Unknown'; try { return regions ? regions.of(c) : c; } catch (e) { return c; } }
+    function dur(ms) { var s = Math.round(ms / 1000); return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min' + (s % 60 ? ' ' + (s % 60) + ' s' : ''); }
+    function pageName(p) {
+      var f = (p || '').split('/').pop().replace('.html', '') || 'index';
+      return { index: 'Prices', 'hot-deals': 'Hot Deals', lists: 'My Lists', 'scrape-log': 'Scrape Log', 'shopping-list': 'Basket', validate: 'Validate' }[f] || f;
+    }
+    function when(t) { return new Date(t).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }); }
+
+    var css = document.createElement('style');
+    css.textContent =
+      '.pwv-count{margin-left:auto;font-size:11px;font-weight:700;color:#fff;background:#dc2626;border-radius:9px;padding:1px 6px}' +
+      '#optionsBtn{position:relative}.pwv-dot{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#dc2626;color:#fff;font-size:10px;font-weight:700;line-height:16px;text-align:center;pointer-events:none}' +
+      '.pwv-ov{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1000;display:flex;align-items:flex-start;justify-content:center;padding:6vh 16px;overflow:auto}' +
+      '.pwv-card{background:var(--card,#fff);color:var(--text,#1A1F2E);border:1px solid var(--border,#E2E8F0);border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.25);width:min(980px,100%);padding:20px 22px;font-size:13px}' +
+      '.pwv-head{display:flex;align-items:center;gap:12px;margin-bottom:6px}.pwv-head h2{margin:0;font-size:18px}' +
+      '.pwv-x{margin-left:auto;background:none;border:none;font-size:18px;cursor:pointer;color:var(--text-mid,#475569)}' +
+      '.pwv-sum{color:var(--text-mid,#475569);margin:0 0 14px;line-height:1.6}' +
+      '.pwv-wrap{overflow-x:auto}.pwv-t{width:100%;border-collapse:collapse}' +
+      '.pwv-t th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-soft,#94A3B8);padding:6px 8px;border-bottom:1px solid var(--border,#E2E8F0);white-space:nowrap}' +
+      '.pwv-t td{padding:7px 8px;border-bottom:1px solid var(--border,#E2E8F0);white-space:nowrap}' +
+      '.pwv-t tr.new td{background:rgba(220,38,38,.07)}.pwv-new{font-size:10px;font-weight:700;color:#dc2626;margin-left:6px}' +
+      '.pwv-soft{color:var(--text-soft,#94A3B8)}';
+    document.head.appendChild(css);
+
+    function newCount() { var s = seen(); return list.filter(function (v) { return v.start > s; }).length; }
+    function paint() {
+      var n = newCount(), item = document.getElementById('pwVisitsBtn');
+      if (item) item.querySelector('.pwv-label').textContent = n ? 'Visits (' + n + ')' : 'Visits';
+      var dot = gear.querySelector('.pwv-dot');
+      if (n && !dot) { dot = document.createElement('span'); dot.className = 'pwv-dot'; gear.appendChild(dot); }
+      if (dot) { if (n) dot.textContent = n; else dot.remove(); }
+    }
+    function open() {
+      var s = seen(), mobile = 0, desk = 0, places = {}, times = [];
+      list.forEach(function (v) {
+        var b = info(v), ua = b.browser || '';
+        if (device(ua) === 'Laptop / desktop') desk++; else mobile++;
+        var c = country(v.country); places[c] = (places[c] || 0) + 1; times.push(b.visibleMs || 0);
+      });
+      times.sort(function (a, b) { return a - b; });
+      var top = Object.keys(places).sort(function (a, b) { return places[b] - places[a]; }).map(function (k) { return esc(k) + ' ' + places[k]; }).join(', ');
+      var rows = list.map(function (v) {
+        var b = info(v), ua = b.browser || '', isNew = v.start > s;
+        return '<tr' + (isNew ? ' class="new"' : '') + '><td>' + esc(when(v.start)) + (isNew ? '<span class="pwv-new">NEW</span>' : '') + '</td>' +
+          '<td>' + esc(device(ua)) + '<div class="pwv-soft">' + esc(browser(ua)) + '</div></td>' +
+          '<td>' + esc(country(v.country)) + '<div class="pwv-soft">' + esc(b.networkProvider || '') + '</div></td>' +
+          '<td>' + esc(dur(b.visibleMs || 0)) + '</td>' +
+          '<td>' + (b.clicks || 0) + ' clicks, ' + (b.scrolls || 0) + ' scrolls</td>' +
+          '<td>' + esc(pageName(v.path)) + '</td></tr>';
+      }).join('');
+      var ov = document.createElement('div');
+      ov.className = 'pwv-ov';
+      ov.innerHTML = '<div class="pwv-card" role="dialog" aria-modal="true" aria-labelledby="pwvTitle">' +
+        '<div class="pwv-head"><h2 id="pwvTitle">Visits</h2><button class="pwv-x" aria-label="Close">✕</button></div>' +
+        (list.length
+          ? '<p class="pwv-sum">' + list.length + ' visit' + (list.length > 1 ? 's' : '') + ' of 15 seconds or more in the last year, not counting your own browsers. ' +
+              mobile + ' on a phone or tablet, ' + desk + ' on a laptop or desktop. Typical time ' + esc(dur(times[Math.floor(times.length / 2)])) + '.<br>' + top + '.</p>' +
+            '<div class="pwv-wrap"><table class="pwv-t"><thead><tr><th>When</th><th>Device</th><th>Country</th><th>Time on page</th><th>Activity</th><th>Page</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+          : '<p class="pwv-sum">No visits of 15 seconds or more yet. Your own browsers are never counted.</p>') +
+        '</div>';
+      function close() { ov.remove(); removeEventListener('keydown', onKey); }
+      function onKey(e) { if (e.key === 'Escape') close(); }
+      ov.addEventListener('click', function (e) { if (e.target === ov || e.target.closest('.pwv-x')) close(); });
+      addEventListener('keydown', onKey);
+      document.body.appendChild(ov);
+      ov.querySelector('.pwv-x').focus();
+      try { if (list.length) localStorage.setItem(SEEN, String(list[0].start)); } catch (e) {}
+      paint();
+    }
+
+    fetch(TRACKER + '/my-visits?site=pricewatch', { credentials: 'include', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.ok) return;               // not the owner's browser: nothing appears
+        list = d.visits || [];
+        var btn = document.createElement('button');
+        btn.className = 'more-dropdown-item nowrap-item'; btn.id = 'pwVisitsBtn';
+        btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span class="pwv-label">Visits</span>';
+        btn.addEventListener('click', open);
+        var anchor = document.getElementById('forceRefreshBtn');
+        dd.insertBefore(btn, anchor || null);
+        paint();
+      })
+      .catch(function () {});
+  })();
 })();

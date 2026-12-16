@@ -144,7 +144,6 @@ function formatDate(isoString) {
 
 // ── Thresholds ────────────────────────────────────────────────────────────────
 
-const STALE_DATA_DAYS          = 5;      // days before "data is stale" banner appears
 const STALE_PROGRESS_MS        = 5 * 60 * 1000; // ms with no progress update → ⚠ Stalled
 
 // ── Overrides (edit name / URL) ──────────────────────────────────────────────
@@ -1797,17 +1796,6 @@ function hideRunnerOfflineBanner() {
   if (banner) banner.classList.remove('visible');
 }
 
-/** Updates the stale-data banner text to mention the runner being offline. */
-function updateStaleBannerForRunner(offline) {
-  const banner = $('staleBanner');
-  if (!banner) return;
-  if (offline) {
-    banner.innerHTML = `⚠️ Price data is more than ${STALE_DATA_DAYS} days old - scraper is currently <strong>offline</strong>. Prices cannot be updated until the Windows runner restarts.`;
-  } else {
-    banner.innerHTML = `⚠️ Price data is more than ${STALE_DATA_DAYS} days old - click <strong>Update Prices</strong> to refresh.`;
-  }
-}
-
 /** Called by the ↺ Retry button in the offline banner. Re-checks runner status. */
 async function retryRunnerCheck() {
   const btn = document.querySelector('.runner-retry-btn');
@@ -1816,7 +1804,6 @@ async function retryRunnerCheck() {
   const { anyOnline } = await getRunnerStatus(s);
   if (anyOnline) {
     hideRunnerOfflineBanner();
-    updateStaleBannerForRunner(false);
   } else {
     if (btn) { btn.textContent = '↺ Retry'; btn.disabled = false; }
   }
@@ -6254,8 +6241,6 @@ function _renderPageInner(data) {
     return;
   }
 
-  if (daysSince(data.last_updated) > STALE_DATA_DAYS) $('staleBanner').classList.add('visible');
-
   // Keep the mobile header filter icons (🔥 / 👁) in sync with current state
   $('watchlistPill')?.classList.toggle('active', _activePriority === 'watchlist');
   // Desktop store filter: label carries the state, so the pill says what it is
@@ -8012,7 +7997,6 @@ async function boot() {
     getRunnerStatus(_bootSettings).then(({ anyOnline }) => {
       if (!anyOnline) {
         showRunnerOfflineBanner();
-        updateStaleBannerForRunner(true);
       }
     });
   }

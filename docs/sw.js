@@ -9,17 +9,17 @@
 // hard-refresh option could see a 10-minute-stale layout. `cache: 'no-store'`
 // forces every fetch here to actually reach the network.
 
-const CACHE = 'pricewatch-v312';
+const CACHE = 'pricewatch-v313';
 const SHELL = [
   'index.html',
   'hot-deals.html',
   'shopping-list.html',
   'scrape-log.html',
   'style.css?v=176',
-  'app.js?v=223',
+  'app.js?v=224',
   'utils.js?v=155',
   'history-modal.js?v=11',
-  'header.js?v=27',
+  'header.js?v=28',
   'xlsx.js?v=1',
   'name_map.js?v=56',
   'manifest.webmanifest',
