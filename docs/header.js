@@ -591,11 +591,46 @@
       tick(); lastSend = Date.now();
       var body = JSON.stringify({ site: 'pricewatch', sid: sid, path: location.pathname, behaviour: { version: 1,
         elapsedMs: Date.now() - started, visibleMs: visibleMs, clicks: clicks, keys: keys, scrolls: scrolls, moves: moves,
-        webdriver: !!navigator.webdriver, visibility: document.visibilityState } });
+        webdriver: !!navigator.webdriver, visibility: document.visibilityState, steps: steps } });
       try { if (!(navigator.sendBeacon && navigator.sendBeacon(TRACKER + '/p', body))) fetch(TRACKER + '/p', { method: 'POST', body: body, mode: 'no-cors', keepalive: true }).catch(function () {}); } catch (e) {}
     }
     [['pointerdown', function () { clicks++; }], ['keydown', function () { keys++; }], ['scroll', function () { scrolls++; }], ['pointermove', function () { moves++; }]]
       .forEach(function (p) { addEventListener(p[0], function (e) { if (!e.isTrusted) return; p[1](); if (!lastSend || Date.now() - lastSend > 2000) send(); }, { passive: true }); });
+    /* What they did, in order: taps on buttons/links/items (their visible label), search-box text, and
+       dropdown picks. Never other typed text. Last 50 steps, each "<seconds>|<what>". */
+    var steps = [], stepTimer = 0;
+    function clean(t) { return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 70); }
+    function step(what) {
+      if (!what || steps[steps.length - 1] && steps[steps.length - 1].split('|')[1] === what) return;
+      steps.push(Math.round((Date.now() - started) / 1000) + '|' + what);
+      if (steps.length > 50) steps.shift();
+      clearTimeout(stepTimer); stepTimer = setTimeout(send, 500);
+    }
+    function rowName(el) {
+      var r = el.closest && el.closest('tbody tr, .item-card'), cell = r && r.querySelector('.item-name');
+      return cell ? clean(r.getAttribute('data-item') || (cell.innerText || '').split('\n')[0]) : '';
+    }
+    function isSearch(el) { return el && el.tagName === 'INPUT' && (el.type === 'search' || /search|filter/i.test(el.placeholder || '')); }
+    addEventListener('click', function (e) {
+      if (!e.isTrusted) return;
+      var c = e.target.closest && e.target.closest('button, a, summary, select, label, [role=tab], [role=button], [onclick], [data-item]');
+      var row = rowName(e.target);
+      if (!c && row) return step('item: ' + row);   // tapped a product row
+      if (!c || c.tagName === 'SELECT' || isSearch(c)) return;
+      var item = c.closest('[data-item]'), name = item && clean(item.getAttribute('data-item'));
+      var label = clean(c.textContent) || clean(c.getAttribute('aria-label') || c.getAttribute('title'));   // visible words first (the Effie chip says its name)
+      step(c === item ? 'item: ' + name : label ? 'tap: ' + label + (name && label !== name ? ' (' + name + ')' : '') : name ? 'item: ' + name : '');
+    }, true);
+    var typing = 0;
+    addEventListener('input', function (e) {
+      if (!isSearch(e.target)) return;
+      var el = e.target; clearTimeout(typing);
+      typing = setTimeout(function () { var v = clean(el.value); if (v) step('search: ' + v); }, 1500);
+    }, true);
+    addEventListener('change', function (e) {
+      var el = e.target;
+      if (el.tagName === 'SELECT') step('chose: ' + clean(el.options[el.selectedIndex] && el.options[el.selectedIndex].text) + (rowName(el) ? ' (' + rowName(el) + ')' : ''));
+    }, true);
     addEventListener('pagehide', send);
     addEventListener('visibilitychange', function () { tick(); send(); });
     // Reading without touching anything still counts: a quiet tab reports every 15 s while visible.
@@ -637,7 +672,8 @@
       '.pwv-t th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-soft,#94A3B8);padding:6px 8px;border-bottom:1px solid var(--border,#E2E8F0);white-space:nowrap}' +
       '.pwv-t td{padding:7px 8px;border-bottom:1px solid var(--border,#E2E8F0);white-space:nowrap}' +
       '.pwv-t tr.new td{background:rgba(220,38,38,.07)}.pwv-new{font-size:10px;font-weight:700;color:#dc2626;margin-left:6px}' +
-      '.pwv-soft{color:var(--text-soft,#94A3B8)}';
+      '.pwv-soft{color:var(--text-soft,#94A3B8)}' +
+      '.pwv-t tr:has(+ .pwv-steps) td{border-bottom:none}.pwv-steps td{white-space:normal;line-height:1.9;padding-top:0;font-size:12px}.pwv-step{white-space:nowrap}';
     document.head.appendChild(css);
 
     function newCount() { var s = seen(); return list.filter(function (v) { return v.start > s; }).length; }
@@ -664,7 +700,11 @@
           '<td>' + esc(country(v.country)) + '<div class="pwv-soft">' + esc(b.networkProvider || '') + '</div></td>' +
           '<td>' + esc(dur(b.visibleMs || 0)) + '</td>' +
           '<td>' + (b.clicks || 0) + ' clicks, ' + (b.scrolls || 0) + ' scrolls</td>' +
-          '<td>' + esc(pageName(v.path)) + '</td></tr>';
+          '<td>' + esc(pageName(v.path)) + '</td></tr>' +
+          (b.steps && b.steps.length ? '<tr class="pwv-steps' + (isNew ? ' new' : '') + '"><td colspan="6">' + b.steps.map(function (st) {
+            var i = String(st).indexOf('|');
+            return '<span class="pwv-step"><span class="pwv-soft">' + esc(dur(+String(st).slice(0, i) * 1000)) + '</span> ' + esc(String(st).slice(i + 1)) + '</span>';
+          }).join(' → ') + '</td></tr>' : '');
       }).join('');
       var ov = document.createElement('div');
       ov.className = 'pwv-ov';
