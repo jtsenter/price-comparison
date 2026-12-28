@@ -273,6 +273,15 @@
     .sl-miss-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
     .sl-miss-list li { font-size: 12px; padding: 4px 0; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 8px; }
     .sl-miss-list li:last-child { border-bottom: none; }
+    /* Average weekly movement per store */
+    .sl-avg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+    .sl-avg-box { border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
+    .sl-avg-box h3 { margin:0 0 8px; font-size:13px; display:flex; align-items:center; gap:6px; }
+    .sl-avg-nums { display:flex; gap:20px; flex-wrap:wrap; }
+    .sl-avg-nums b { display:block; font-size:24px; line-height:1.15; }
+    .sl-avg-nums span, .sl-avg-note { font-size:12px; color:var(--text-mid); }
+    .sl-avg-note { margin:8px 0 16px; }
+    @media (max-width:700px) { .sl-avg { grid-template-columns:1fr; } }
     /* Per-run price changes (Δ) */
     .sl-chg-chip { font-size: 11px; font-weight: 700; color: var(--text-mid); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 2px 8px; white-space: nowrap; }
     /* "3 scrapes" - says the day's card merges several runs, so the collapse is
@@ -447,6 +456,7 @@
         Every price move each scrape records, kept <strong>indefinitely</strong> (not capped like the run log).
         <span class="chg-up">▲ red</span> = went up, <span class="chg-down">▼ green</span> = went down.
       </p>
+      <div id="slChgAverages"></div>
       <div id="slChgChart"></div>
       <div id="slChgSummary"></div>
       <div id="slChangeRuns"></div>
@@ -890,6 +900,7 @@ function renderChangeArchive(changes) {
     search.addEventListener('input', () => paintChangeArchive(search.value.trim().toLowerCase()));
   }
   if (search) search.style.display = _changeArchive.length ? '' : 'none';
+  paintChangeAverages();
   paintChangeArchive((search?.value || '').trim().toLowerCase());
 }
 
@@ -1429,6 +1440,72 @@ function mergeDayStore(runs, key) {
     }
   }
   return [...byItem.values()].filter(c => +c.new !== +c.old);
+}
+
+// "How many prices does each store change on a Wednesday, and by how much?"
+// Uses the last `want` VALID weeks. A week is the first full scrape from
+// Wednesday on, and it is valid only when BOTH stores returned at least 80% of
+// the products asked for AND there was another such scrape in the 8 days before.
+// Without the first rule a blocked store reads as "0% changed"; without the
+// second, the scrape after a gap reports several weeks of moves as one.
+// Size ignores direction: +50% and -50% average to 50%.
+function weeklyChangeStats(archive, want) {
+  const byDay = new Map();
+  for (const run of archive) {
+    const day = localDay(run.date);
+    if (!byDay.has(day)) byDay.set(day, []);
+    byDay.get(day).push(run);
+  }
+  const full = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([day, runs]) => {
+    // Largest, not summed, so a second pass over the same list is not double-counted.
+    // Found and asked are taken separately: on a blocked day a small archived pass can
+    // find more than the full scrape did, and must not stand in for it.
+    const best = key => [0, 1].map(i => Math.max(...runs.map(r => ((r.checked || {})[key] || [0, 0])[i])));
+    const checked = { ww: best('ww'), coles: best('coles') };
+    return { day, runs, checked, t: Date.parse(day + 'T00:00:00Z'),
+      ok: ['ww', 'coles'].every(k => checked[k][0] >= 0.8 * checked[k][1]) };
+  }).filter(d => d.checked.ww[1] >= 100 && d.checked.coles[1] >= 100);
+
+  const seen = new Set(), weeks = [];
+  full.forEach((d, i) => {
+    const dow = new Date(d.t).getUTCDay();
+    if (dow < 3) return;                       // Sun-Tue belong to the previous repricing
+    const week = d.t - dow * 864e5;
+    if (seen.has(week)) return;
+    seen.add(week);
+    if (d.ok && full.slice(0, i).some(p => p.ok && d.t - p.t <= 8 * 864e5)) weeks.push(d);
+  });
+  const used = weeks.slice(-want);
+  const mean = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+  const calc = keys => {
+    const share = [], sizes = [];
+    for (const d of used) {
+      let moved = 0, checked = 0;
+      for (const k of keys) {
+        const moves = mergeDayStore(d.runs, k);
+        moved += moves.length; checked += d.checked[k][0];
+        for (const c of moves) if (+c.old > 0) sizes.push(Math.abs(c.new - c.old) / c.old * 100);
+      }
+      share.push(moved / checked * 100);
+    }
+    return { share: mean(share), size: mean(sizes) };
+  };
+  return { days: used.map(d => d.day), ww: calc(['ww']), coles: calc(['coles']), both: calc(['ww', 'coles']) };
+}
+
+function paintChangeAverages() {
+  const s = weeklyChangeStats(_changeArchive, 10), n = s.days.length;
+  if (!n) { $('slChgAverages').innerHTML = ''; return; }
+  const day = d => new Date(d + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+  const box = (head, v) => `<div class="sl-avg-box"><h3>${head}</h3><div class="sl-avg-nums">
+      <div><b>${Math.round(v.share)}%</b><span>of prices change</span></div>
+      <div><b>${Math.round(v.size)}%</b><span>average change, up or down</span></div></div></div>`;
+  $('slChgAverages').innerHTML = `<div class="sl-avg">
+      ${box('<span class="store-chip ww sm">W</span> Woolworths', s.ww)}
+      ${box('<span class="store-chip coles sm">C</span> Coles', s.coles)}
+      ${box('Both stores', s.both)}
+    </div>
+    <p class="sl-avg-note">Average Wednesday, from the last ${n} valid weekly scrape${n === 1 ? '' : 's'} (${day(s.days[0])} to ${day(s.days[n - 1])}). Weeks when either store was blocked or offline are left out.</p>`;
 }
 
 function paintChangeSummary(q) {

@@ -82,7 +82,8 @@ _run_store_misses: list = []
 _log_checkpoint: list = [None, False]
 
 
-def _append_price_changes(trigger: str, ww_changes: list, coles_changes: list) -> None:
+def _append_price_changes(trigger: str, ww_changes: list, coles_changes: list,
+                          checked: dict | None = None) -> None:
     """Append this run's per-store price movements to price_changes.json.
     UNCAPPED (unlike scrape_log.json, which keeps only SCRAPE_LOG_MAX runs): this
     is a permanent archive for studying each supermarket's pricing strategy over
@@ -91,7 +92,10 @@ def _append_price_changes(trigger: str, ww_changes: list, coles_changes: list) -
     EVERY run is recorded, including ones that moved nothing (empty ww/coles). A
     run where no price budged is itself a data point - "Coles held everything for
     three weeks" is only visible if the quiet runs are on the record too. Skipping
-    them made a flat stretch indistinguishable from a stretch that never ran."""
+    them made a flat stretch indistinguishable from a stretch that never ran.
+
+    `checked` is {store: [prices found, products asked for]} - the denominator for
+    "what share of prices moved". Kept here because scrape_log.json is capped."""
     path = os.path.join(DATA_DIR, "price_changes.json")
     log = []
     if os.path.exists(path):
@@ -105,6 +109,7 @@ def _append_price_changes(trigger: str, ww_changes: list, coles_changes: list) -
         "trigger": trigger,
         "ww": ww_changes,
         "coles": coles_changes,
+        **({"checked": checked} if checked else {}),
     })
     with open(path, "w", encoding="utf-8") as f:
         json.dump(log, f, separators=(",", ":"))
@@ -2872,7 +2877,11 @@ async def scrape(trigger: str = "scheduled", single_item: str = "", ww_url: str 
             # separate from the 30-run scrape_log, so the pricing-strategy record
             # is kept indefinitely.
             try:
-                _append_price_changes(trigger, _store_changes("woolworths"), _store_changes("coles"))
+                _asked = {s: sum(1 for e in _run_store_misses if e[k + "_attempted"])
+                          for s, k in (("ww", "ww"), ("coles", "co"))}
+                _append_price_changes(trigger, _store_changes("woolworths"), _store_changes("coles"),
+                                      checked={"ww": [_asked["ww"] - len(_ww_missed), _asked["ww"]],
+                                               "coles": [_asked["coles"] - len(_co_missed), _asked["coles"]]})
             except Exception as e:
                 print(f"  [warn] price-change archive write failed (data is unaffected): {e}")
 
